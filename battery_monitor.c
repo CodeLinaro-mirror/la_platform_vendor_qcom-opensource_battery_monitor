@@ -165,7 +165,7 @@ static void fcc_update_disk(int count)
 static void battery_fcc_read(int fd_sys, int clear)
 {
 	int rc = 0, fcc_new = 0, batt_temp = 0, chargecycles = 0;
-	int fcc_count = 0, fcc_max_cycles = 0, count;
+	int fcc_count = 0, fcc_min_cycles = 0, count;
 	struct fcc_learning_table *ft;
 	char buff[20];
 
@@ -230,27 +230,31 @@ static void battery_fcc_read(int fd_sys, int clear)
 	rc = read_int_from_file(bms_module_sys, LAST_CHARGE_CYCLES,
 						&chargecycles);
 	if (rc < 0 || chargecycles < 0) {
-		ALOGE("Unable to read charge-cycles");
-		return;
+		rc = read_int_from_file(BATTERY_POWER_SUPPLY,
+					BATTERY_PS_CYCLE_COUNT, &chargecycles);
+		if (rc < 0 || chargecycles < 0) {
+			ALOGE("Unable to read charge-cycles");
+			return;
+		}
 	}
 
 	/* read max fcc cycles */
-	rc = read_int_from_file(bms_module_sys, MAX_FCC_CYCLES,
-							&fcc_max_cycles);
-	if (rc < 0 || fcc_max_cycles <= 0) {
+	rc = read_int_from_file(bms_module_sys, MIN_FCC_CYCLES,
+							&fcc_min_cycles);
+	if (rc < 0 || fcc_min_cycles <= 0) {
 		ALOGE("Unable to read max FCC cycles");
 		return;
 	}
 
-	count = (fcc_count - 1) % fcc_max_cycles;
+	count = (fcc_count - 1) % fcc_min_cycles;
 	fcc_table[count].fcc_new = fcc_new;
 	fcc_table[count].batt_temp = batt_temp;
 	fcc_table[count].chargecycles = chargecycles;
 
-	ALOGE("New Data!. FCC=%d, temp=%d, chargecycle=%d, fcc_count=%d, max_cycles=%d, location_updated=%d",
-		fcc_new, batt_temp, chargecycles, fcc_count, fcc_max_cycles, count);
+	ALOGE("New Data!. FCC=%d, temp=%d, chargecycle=%d, fcc_count=%d, min_cycles=%d, location_updated=%d",
+		fcc_new, batt_temp, chargecycles, fcc_count, fcc_min_cycles, count);
 
-	count = (fcc_count < fcc_max_cycles) ? fcc_count : fcc_max_cycles;
+	count = (fcc_count < fcc_min_cycles) ? fcc_count : fcc_min_cycles;
 
 	/* write back the table to the disk */
 	fcc_update_disk(count);
@@ -258,44 +262,84 @@ static void battery_fcc_read(int fd_sys, int clear)
 
 static int set_bms_path(void)
 {
-	int rc;
+	int rc, len;
+	DIR *dp;
+	struct dirent *dirp;
 
 	rc = file_exists(BMS_SYS_PM8XXX BMS_FCC);
 	if (!rc) {
-		ALOGE("FCC learning not enabled!");
-		return -ENODEV;
-	}
+		if ((dp = opendir(BMS_SYS_QPNP)) == NULL)
+			return -ENODEV;
 
-	bms_sys = malloc(strlen(BMS_SYS_PM8XXX) + 1);
-	if (!bms_sys) {
-		ALOGE("Unable to allocate memory");
-		return -ENOMEM;
-	}
+		while ((dirp = readdir(dp)) != NULL) {
+			if (strstr(dirp->d_name, "qpnp-bms"))
+				break;
+		}
+		if (dirp == NULL) {
+			ALOGE("Unable to locate BMS node\n");
+			return -ENODEV;
+		}
 
-	memcpy(bms_sys, BMS_SYS_PM8XXX, strlen(BMS_SYS_PM8XXX) + 1);
+		len = strlen(BMS_SYS_QPNP) + strlen(dirp->d_name) +
+						strlen(BMS_FCC) + 2;
+		bms_sys = malloc(len);
+		if (!bms_sys) {
+			ALOGE("Unable to allocate memory");
+			return -ENOMEM;
+		}
+		snprintf(bms_sys, len, "%s%s/%s", BMS_SYS_QPNP,
+						dirp->d_name, BMS_FCC);
+		rc = file_exists(bms_sys);
+		if (!rc) {
+			ALOGE("FCC learning not enabled!");
+			goto free_bms_sys;
+		}
+		snprintf(bms_sys, len, "%s%s/", BMS_SYS_QPNP, dirp->d_name);
+	} else {
+		bms_sys = malloc(strlen(BMS_SYS_PM8XXX) + 1);
+		if (!bms_sys) {
+			ALOGE("Unable to allocate memory");
+			return -ENOMEM;
+		}
+		memcpy(bms_sys, BMS_SYS_PM8XXX, strlen(BMS_SYS_PM8XXX) + 1);
+	}
 	ALOGD("Set 'bms_sys' = %s", bms_sys);
 
+	/* set the module parameter directory */
 	rc = directory_exists(BMS_SYS_MODULE_PM8XXX);
 	if (!rc) {
-		ALOGE("BMS module params do not exist");
-		rc = -ENODEV;
-		goto fail_dir;
+		rc = directory_exists(BMS_SYS_MODULE_QPNP);
+		if (!rc) {
+			ALOGE("BMS module params do not exist");
+			rc = -ENODEV;
+			goto free_bms_sys;
+		}
+		bms_module_sys = malloc(strlen(BMS_SYS_MODULE_QPNP) + 1);
+		if (!bms_module_sys) {
+			ALOGE("Unable to allocate memory");
+			rc = -ENOMEM;
+			goto free_bms_sys;
+		}
+		memcpy(bms_module_sys, BMS_SYS_MODULE_QPNP,
+					strlen(BMS_SYS_MODULE_QPNP) + 1);
+	} else {
+		bms_module_sys = malloc(strlen(BMS_SYS_MODULE_PM8XXX) + 1);
+		if (!bms_module_sys) {
+			ALOGE("Unable to allocate memory");
+			rc = -ENOMEM;
+			goto free_bms_sys;
+		}
+		memcpy(bms_module_sys, BMS_SYS_MODULE_PM8XXX,
+					strlen(BMS_SYS_MODULE_PM8XXX) + 1);
 	}
 
-	bms_module_sys = malloc(strlen(BMS_SYS_MODULE_PM8XXX) + 1);
-	if (!bms_module_sys) {
-		ALOGE("Unable to allocate memory");
-		rc = -ENOMEM;
-		goto fail_dir;
-	}
-	memcpy(bms_module_sys, BMS_SYS_MODULE_PM8XXX,
-					strlen(BMS_SYS_MODULE_PM8XXX) + 1);
 	ALOGD("Set 'bms_module_sys' = %s", bms_module_sys);
 
 	return 0;
 
-fail_dir:
+free_bms_sys:
 	free(bms_sys);
+fail_open:
 	return rc;
 }
 
@@ -303,7 +347,7 @@ static void fcc_learning(void *recv_arg)
 {
 	struct pollfd pfd;
 	int fd_sys, fd_data, i = 0, rc = 0, count;
-	int batt_removed = 0, fcc_count, dummy = 0, fcc_max_cycles;
+	int batt_removed = 0, fcc_count, dummy = 0, fcc_min_cycles;
 	struct fcc_learning_table *ft;
 	char *fcc_path;
 
@@ -340,12 +384,12 @@ static void fcc_learning(void *recv_arg)
 	}
 
 	/* create the FCC table, size = max fcc cycles */
-	rc = read_int_from_file(bms_module_sys, MAX_FCC_CYCLES,	&fcc_max_cycles);
-	if (rc < 0 || fcc_max_cycles < 0 || fcc_max_cycles > MAX_FCC_ENTRIES) {
-		ALOGE("Invalid Max FCC cycles, setting %d", MAX_FCC_ENTRIES);
-		fcc_max_cycles = MAX_FCC_ENTRIES;
+	rc = read_int_from_file(bms_module_sys, MIN_FCC_CYCLES,	&fcc_min_cycles);
+	if (rc < 0 || fcc_min_cycles < 0 || fcc_min_cycles > MAX_FCC_ENTRIES) {
+		ALOGE("Invalid Min FCC cycles, setting %d", MAX_FCC_ENTRIES);
+		fcc_min_cycles = MAX_FCC_ENTRIES;
 	}
-	fcc_table = malloc(sizeof(*fcc_table) * (fcc_max_cycles + 1));
+	fcc_table = malloc(sizeof(*fcc_table) * (fcc_min_cycles + 1));
 	if (!fcc_table) {
 		ALOGE("Unable to allocate memory to fcc_table");
 		goto fail_malloc;
@@ -358,7 +402,7 @@ static void fcc_learning(void *recv_arg)
 			i, fcc_table[i].fcc_new, fcc_table[i].chargecycles,
 						fcc_table[i].batt_temp);
 		i++;
-		if (i == fcc_max_cycles) {
+		if (i == fcc_min_cycles) {
 			ALOGD("Max table size reached");
 			break;
 		}

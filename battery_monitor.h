@@ -31,10 +31,15 @@
 
 #define LOG_TAG "QC-BMS"
 
+/* bms paths */
 #define PERSISTENT_LOCATION	"/data/bms/"
+#define BATTERY_POWER_SUPPLY	"/sys/class/power_supply/battery/"
 #define BMS_SYS_MODULE_PM8XXX	"/sys/module/pm8921_bms/parameters/"
+#define BMS_SYS_MODULE_QPNP	"/sys/module/qpnp_bms/parameters/"
 #define SYS_BMS			"/sys/module/pm8921_bms/parameters/"
-
+#define BMS_SYS_PM8XXX		"/sys/bus/platform/devices/pm8921-bms/"
+#define BMS_SYS_QPNP		"/sys/bus/spmi/devices/"
+/* bms module parameters */
 #define LAST_CHARGE_INCREASE	"last_charge_increase"
 #define LAST_CHARGE_CYCLES	"last_chargecycles"
 #define LAST_OCV		"last_ocv_uv"
@@ -42,18 +47,16 @@
 #define PID_FILENAME		"daemon_pid"
 #define BATTERY_REMOVED		"battery_removed"
 #define LAST_FCC_UPDATE_COUNT	"last_fcc_update_count"
-#define MAX_FCC_CYCLES		"max_fcc_cycles"
-
+#define MIN_FCC_CYCLES		"min_fcc_cycles"
 #define FCC_DATA_TMP		"tmp_data"
-
-#define BATTERY_POWER_SUPPLY	"/sys/class/power_supply/battery/"
+/* battery power_supply class */
 #define BATTERY_PS_TEMP		"temp"
-
-#define BMS_SYS_PM8XXX		"/sys/bus/platform/devices/pm8921-bms/"
+#define BATTERY_PS_CYCLE_COUNT	"cycle_count"
+/* fcc learning files */
 #define BMS_FCC			"fcc_data"
 #define BMS_FCC_TEMP		"fcc_temp"
 #define BMS_FCC_CHGCYL		"fcc_chgcyl"
-
+/* bms constants */
 #define MAX_FCC_ENTRIES		10
 
 struct fcc_learning_table {
